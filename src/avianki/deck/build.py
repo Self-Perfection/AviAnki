@@ -141,16 +141,21 @@ def select_species(
 
 @dataclass(frozen=True)
 class PlannedNote:
-    """One note to write: a species, its card type and the media that card type uses."""
+    """One note to write: a species, its card type and the media that card type uses.
+
+    ``position`` is the species' place in the deck (1 = most common): its cards' new-card
+    position (``due``) in Anki, so new cards are studied in rank order (ADR 0033).
+    """
 
     species_id: str
     card_type: str
     photo: MediaRef | None = None
     audio: MediaRef | None = None
+    position: int = 0
 
 
 def plan_notes(
-    species_ids: Collection[str], species: SpeciesFile, cards: Collection[str]
+    species_ids: Collection[str], species: SpeciesFile, cards: Collection[str], *, first_position: int = 1
 ) -> list[PlannedNote]:
     """One note per selected card type whose media exists, in rank then card-type order.
 
@@ -160,12 +165,16 @@ def plan_notes(
     the species has, for the back. Only the first photo and first audio are
     used, because ``Photo2`` and ``Audio2`` stay empty. A species missing from the species
     file is skipped with a warning, never an error; a repeated id is planned once.
+
+    Each note's ``position`` is its species' place in ``species_ids``, counting from
+    ``first_position`` (a later part of a split build starts past the earlier parts). Every
+    card type of one species shares the position (ADR 0033).
     """
     wanted = _wanted_card_types(cards)  # fixed order, whatever ``cards`` is
 
     notes: list[PlannedNote] = []
     seen: set[str] = set()
-    for species_id in species_ids:
+    for index, species_id in enumerate(species_ids):
         if species_id in seen:
             continue
         seen.add(species_id)
@@ -178,7 +187,11 @@ def plan_notes(
             if media is not None:
                 # Every back shows the photo and plays the recording (spec section 6), so a note
                 # carries both of the species' assets whichever one its front asks about.
-                notes.append(PlannedNote(species_id, card_type, photo=media[0], audio=media[1]))
+                notes.append(
+                    PlannedNote(
+                        species_id, card_type, photo=media[0], audio=media[1], position=first_position + index
+                    )
+                )
     return notes
 
 
@@ -266,6 +279,7 @@ def write_deck(
                 model=models[note.card_type],
                 fields=_note_fields(note, species),
                 guid=note_guid(note.species_id, note.card_type),
+                due=note.position,  # the new-card position: study in rank order (ADR 0033)
             )
         )
         by_type[note.card_type] += 1

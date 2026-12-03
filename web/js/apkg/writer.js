@@ -121,7 +121,7 @@ async function buildDatabaseOnce({ deckId, deckName, deckDescription, models, no
           note.fields.join("\x1f"), note.fields[model.sortf], 0, 0, "",
         ]);
         for (const ord of cardOrdinals(model, note.fields)) {
-          insertCard.run([nextId++, noteId, deckId, ord, mod, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ""]);
+          insertCard.run([nextId++, noteId, deckId, ord, mod, -1, 0, 0, note.due ?? 0, 0, 0, 0, 0, 0, 0, 0, 0, ""]);
         }
         onProgress?.({ stage: "notes", done: ++done, total: notes.length });
       }
@@ -148,7 +148,7 @@ const asBytes = (data) =>
  * @param {string} opts.deckName  full name, `::` separating a subdeck
  * @param {string} [opts.deckDescription]
  * @param {object[]} opts.models  note-type JSON as in notetypes.json (`did` and `mod` are set here)
- * @param {Array<{modelId: string|number, guid: string, fields: string[], tags?: string[]}>} opts.notes
+ * @param {Array<{modelId: string|number, guid: string, fields: string[], tags?: string[], due?: number}>} opts.notes
  *        in the order they are written; note and card ids count up from the timestamp in that order
  * @param {string[]} opts.mediaNames  names inside the package, in zip order (the JSON map's
  *        keys "0", "1", ... follow this order, as genanki's do)

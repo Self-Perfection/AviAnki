@@ -221,3 +221,18 @@ def test_creates_the_output_directory(tmp_path: Path) -> None:
         out=out,
     )
     assert out.is_file()
+
+
+def test_new_cards_carry_the_species_position_as_due(tmp_path: Path) -> None:
+    """ADR 0033: Anki keeps an imported new card's ``due``, so it orders the new-card queue."""
+    build(tmp_path, ids=["troglodytes-aedon", "turdus-migratorius"])
+    conn, _, _ = read_apkg(tmp_path / "deck.apkg")
+    rows = conn.execute(
+        "SELECT n.flds, c.type, c.queue, c.due FROM cards c JOIN notes n ON n.id = c.nid ORDER BY c.id"
+    ).fetchall()
+    assert [(r[0].split(SEP)[0], r[1], r[2], r[3]) for r in rows] == [
+        ("troglodytes-aedon", 0, 0, 1),
+        ("turdus-migratorius", 0, 0, 2),
+        ("turdus-migratorius", 0, 0, 2),
+        ("turdus-migratorius", 0, 0, 2),
+    ]

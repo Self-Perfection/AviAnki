@@ -76,7 +76,8 @@ def test_plan_notes_matches_python(chromium_page) -> None:
     expected = [
         [
             {"speciesId": n.species_id, "cardType": n.card_type,
-             "photo": n.photo.file if n.photo else None, "audio": n.audio.file if n.audio else None}
+             "photo": n.photo.file if n.photo else None, "audio": n.audio.file if n.audio else None,
+             "position": n.position}
             for n in plan_notes(ids, catalog.species, set(cards))
         ]
         for cards in subsets
@@ -89,7 +90,7 @@ def test_plan_notes_matches_python(chromium_page) -> None:
           const speciesFile = await (await fetch('/catalog/' + manifest.species_file)).json();
           return subsets.map((cards) => planNotes(ids, speciesFile, cards, { warn: () => {} }).map((n) => ({
             speciesId: n.speciesId, cardType: n.cardType,
-            photo: n.photo ? n.photo.file : null, audio: n.audio ? n.audio.file : null })));
+            photo: n.photo ? n.photo.file : null, audio: n.audio ? n.audio.file : null, position: n.position })));
         }
         """,
         {"ids": ids, "subsets": subsets},

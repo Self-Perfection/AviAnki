@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New cards are studied in rank order, and stay that way.** Each card now carries its species' place in the deck as its new-card position, so the most common birds come first whatever the deck's display order, and birds added by a later build (Everything after Standard, a newer catalog, the next part of a split build) slot in by rank instead of going to the end. Positions already in your collection are not changed by a re-import ([ADR 0033](docs/adr/0033-new-card-position.md)).
 - **Python 3.11 or newer is now required.** Python 3.10 has reached end of life, and the security fixes for Pillow and soupsieve need 3.11. The `tomli` fallback for 3.10 is gone.
 - **Security updates** for Pillow (13.0.0), soupsieve and certifi.
 

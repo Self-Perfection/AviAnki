@@ -36,7 +36,7 @@ async ({ size, split, cards }) => {
   const ids = selectSpecies(region, speciesFile, cards, { tier: 'everything', month: null });
   const parts = planParts(ids, speciesFile, cards, { size, split });
   const whole = planNotes(ids, speciesFile, cards);
-  const key = (n) => n.speciesId + '/' + n.cardType;
+  const key = (n) => n.speciesId + '/' + n.cardType + '@' + n.position;
   return {
     ids: ids.length,
     counts: parts.map((p) => p.count),

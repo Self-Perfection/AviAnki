@@ -42,7 +42,7 @@ export function planParts(ids, speciesFile, cards, { size = PART_SIZE, split = "
   else if (split === "always") each = ids.length > size ? size : Math.max(1, Math.ceil(ids.length / 2));
   const planned = [];
   for (let i = 0; i < ids.length; i += each) {
-    const notes = planNotes(ids.slice(i, i + each), speciesFile, cards, warn ? { warn } : undefined);
+    const notes = planNotes(ids.slice(i, i + each), speciesFile, cards, { firstPosition: i + 1, ...(warn ? { warn } : {}) });
     if (notes.length) planned.push(notes);
   }
   return planned.map((notes, i) => ({ index: i + 1, count: planned.length, notes }));

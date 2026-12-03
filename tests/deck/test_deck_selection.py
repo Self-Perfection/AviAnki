@@ -190,3 +190,18 @@ def test_repeated_species_ids_are_planned_once() -> None:
 def test_unknown_card_type_is_an_error() -> None:
     with pytest.raises(ValueError, match="unknown card types"):
         plan_notes(["turdus-migratorius"], species_file(), {"description"})
+
+
+def test_each_species_gets_its_place_in_the_list_as_position() -> None:
+    """ADR 0033: every card type of a species shares the species' 1-based place in the list."""
+    notes = plan_notes(["troglodytes-aedon", "turdus-migratorius"], species_file(), {"photo", "audio"})
+    assert [(n.species_id, n.card_type, n.position) for n in notes] == [
+        ("troglodytes-aedon", "audio", 1),
+        ("turdus-migratorius", "photo", 2),
+        ("turdus-migratorius", "audio", 2),
+    ]
+
+
+def test_a_later_part_counts_positions_from_first_position() -> None:
+    notes = plan_notes(["turdus-migratorius", "nope"], species_file(), {"photo"}, first_position=151)
+    assert [n.position for n in notes] == [151]

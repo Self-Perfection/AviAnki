@@ -38,3 +38,4 @@ An accepted ADR is not edited to change its decision. To change it, write a new 
 | [0030](0030-friendly-copy-and-device-tabs.md) | Friendlier wording, device tabs, and a study guide you can read before building (amends 0016) | #80 |
 | [0031](0031-audio-quality-selection.md) | Audio: score each clip for presence and competing birds, look at up to 10, cut on the bird; xeno-canto metadata orders Commons (supersedes 0023) | #83 |
 | [0032](0032-card-generations.md) | After 1.0: fields may be appended in a minor release; a real identity break is a new card generation and a major version (amends 0009, 0027) | — |
+| [0033](0033-new-card-position.md) | New cards carry the species' rank as their position (`due`) | — |

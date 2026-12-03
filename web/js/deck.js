@@ -194,6 +194,7 @@ export async function buildDeck({
       modelId: model.id,
       guid: await noteGuid(note.speciesId, note.cardType),
       fields: noteFields(note, speciesFile[note.speciesId], nt.fields),
+      due: note.position ?? 0, // the new-card position (ADR 0033)
     });
     notesByType[note.cardType]++;
   }

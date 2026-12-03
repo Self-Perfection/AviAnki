@@ -359,3 +359,47 @@ def test_changing_the_theme_and_reimporting_keeps_every_note_and_all_progress(ma
     assert set(col.db.list("select id from cards")) == cards_before
     assert col.db.scalar("select count() from cards where type != 0") == 6
     assert_clean_media(col)
+
+
+# ADR 0033: the new-card position ------------------------------------------------------
+
+
+def _new_queue(col) -> list[str]:
+    """Species ids of the new cards in the order Anki's scheduler hands them out."""
+    deck = col.decks.by_name("AviAnki")
+    conf = col.decks.config_dict_for_deck_id(deck["id"])
+    conf["new"]["perDay"] = 9999
+    col.decks.update_config(conf)
+    col.decks.set_current(deck["id"])
+    queued = col.sched.get_queued_cards(fetch_limit=1000)
+    return [col.get_card(item.card.id).note()["SpeciesId"] for item in queued.cards]
+
+
+def test_new_cards_are_studied_in_rank_order(make_deck, col):
+    import_apkg(col, make_deck("us-ma", "--cards", "photo"))
+    region = load_catalog(FIXTURE_CATALOG).regions["us-ma"]
+    ranked = [sid for sid, _ in region.species]
+    queue = _new_queue(col)
+    assert queue == sorted(queue, key=ranked.index)
+    dues = col.db.list("select due from cards order by due")
+    assert dues == list(range(1, len(dues) + 1))
+
+
+def test_species_added_by_a_later_build_take_their_rank_not_the_end(make_deck, col, tmp_path, monkeypatch):
+    """Standard (5 species), then Everything: the extra species interleave by rank, exactly as if
+    Everything had been imported at once, and the first import's positions are left alone."""
+    monkeypatch.setattr(deck_build, "STANDARD_LIMIT", 5)
+    once = open_collection(tmp_path / "once")
+    try:
+        import_apkg(once, make_deck("us-ma", "--cards", "photo", "--tier", "everything"))
+        expected = _new_queue(once)
+    finally:
+        once.close()
+
+    import_apkg(col, make_deck("us-ma", "--cards", "photo"))
+    before = dict(col.db.all("select id, due from cards"))
+    import_apkg(col, make_deck("us-ma", "--cards", "photo", "--tier", "everything"))
+    after = dict(col.db.all("select id, due from cards"))
+    assert {cid: after[cid] for cid in before} == before
+    assert len(after) > len(before)
+    assert _new_queue(col) == expected

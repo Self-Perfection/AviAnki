@@ -90,18 +90,24 @@ export function selectSpecies(regionFile, speciesFile, cards, { tier, month = nu
  * photo and first recording are used. A species missing from the species file is skipped
  * with a warning; a repeated id is planned once.
  *
+ * Each note's `position` is its species' place in `speciesIds`, counting from `firstPosition`
+ * (a later part of a split build starts past the earlier parts): the cards' new-card position
+ * (`due`) in Anki, so new cards are studied in rank order (ADR 0033).
+ *
  * @param {Iterable<string>} speciesIds already in rank order (an array, as selectSpecies returns)
  * @param {Object<string, {name: string, sci: string, photo: object[], audio: object[], ioc_name?: string}>} speciesFile
  * @param {Iterable<string>} cards a subset of CARD_TYPES, in any order
- * @param {{warn?: (message: string) => void}} [options]
- * @returns {Array<{speciesId: string, cardType: string, photo: object|null, audio: object|null}>}
+ * @param {{warn?: (message: string) => void, firstPosition?: number}} [options]
+ * @returns {Array<{speciesId: string, cardType: string, photo: object|null, audio: object|null, position: number}>}
  */
-export function planNotes(speciesIds, speciesFile, cards, { warn = console.warn } = {}) {
+export function planNotes(speciesIds, speciesFile, cards, { warn = console.warn, firstPosition = 1 } = {}) {
   const ordered = wantedCardTypes(cards);
 
   const notes = [];
   const seen = new Set();
+  let index = -1;
   for (const speciesId of speciesIds) {
+    index++;
     if (seen.has(speciesId)) continue;
     seen.add(speciesId);
     if (!hasOwn(speciesFile, speciesId)) {
@@ -110,7 +116,9 @@ export function planNotes(speciesIds, speciesFile, cards, { warn = console.warn 
     }
     for (const cardType of ordered) {
       const media = cardMedia(speciesFile[speciesId], cardType);
-      if (media) notes.push({ speciesId, cardType, photo: media.photo, audio: media.audio });
+      if (media) {
+        notes.push({ speciesId, cardType, photo: media.photo, audio: media.audio, position: firstPosition + index });
+      }
     }
   }
   return notes;
