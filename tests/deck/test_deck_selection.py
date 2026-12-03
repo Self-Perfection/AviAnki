@@ -205,3 +205,8 @@ def test_each_species_gets_its_place_in_the_list_as_position() -> None:
 def test_a_later_part_counts_positions_from_first_position() -> None:
     notes = plan_notes(["turdus-migratorius", "nope"], species_file(), {"photo"}, first_position=151)
     assert [n.position for n in notes] == [151]
+
+
+def test_audio_gap_moves_only_the_audio_card_later() -> None:
+    notes = plan_notes(["turdus-migratorius"], species_file(), {"photo", "audio", "photo_audio"}, audio_gap=5)
+    assert [(n.card_type, n.position) for n in notes] == [("photo", 1), ("audio", 6), ("photo_audio", 1)]

@@ -27,14 +27,14 @@ from __future__ import annotations
 
 import logging
 import shutil
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from avianki.catalog.format import SpeciesEntry, SpeciesFile, write_media
 from avianki.core.http import HttpClient
-from avianki.sources.ebird import EbirdSpeciesSource, is_region_code
+from avianki.sources.ebird import BarchartSpeciesSource, EbirdSpeciesSource, is_region_code, localized_names
 from avianki.sources.registry import Registry
 from avianki.taxonomy.species import SpeciesRow, SpeciesTable, load_species, mint_id
 
@@ -69,6 +69,8 @@ class AdhocSpecies:
     skipped: list[str] = field(default_factory=list)  # eBird species that could not be used, and why
     unfinished: list[str] = field(default_factory=list)  # ids a source failed on (not absence)
     notes: list[str] = field(default_factory=list)  # things the user should know about this build
+    names: dict[str, str] = field(default_factory=dict)  # species id -> name in ``name_locale``
+    included: list[str] = field(default_factory=list)  # ids added by ``include`` past the cut
 
 
 # Hooks the tests replace (the same pattern as catalog_cli): the real client, registry and
@@ -92,8 +94,11 @@ def new_analyzer() -> Any:
     return default_analyzer()
 
 
-def _identify(records: Iterable[Any], table: SpeciesTable) -> tuple[list[tuple[str, SpeciesRow]], list[str]]:
-    """``(id, row)`` for each eBird species in order, and the species that could not be used, and why.
+def _identify(
+    records: Iterable[Any], table: SpeciesTable
+) -> tuple[list[tuple[str, SpeciesRow]], list[str], dict[str, Any]]:
+    """``(id, row)`` for each eBird species in order, the species that could not be used and why,
+    and the eBird record each id came from.
 
     ``row`` is transient when the species is not in the table.
     """
@@ -101,6 +106,7 @@ def _identify(records: Iterable[Any], table: SpeciesTable) -> tuple[list[tuple[s
     out: list[tuple[str, SpeciesRow]] = []
     skipped: list[str] = []
     seen: set[str] = set()
+    record_of: dict[str, Any] = {}
     for rec in records:
         row = by_code.get(rec.source_key)
         if row is None:
@@ -117,8 +123,9 @@ def _identify(records: Iterable[Any], table: SpeciesTable) -> tuple[list[tuple[s
         if row.id in seen:  # two eBird taxa on one species id would only make duplicate notes
             continue
         seen.add(row.id)
+        record_of[row.id] = rec
         out.append((row.id, row))
-    return out, skipped
+    return out, skipped, record_of
 
 
 def build_ebird_species(
@@ -126,6 +133,9 @@ def build_ebird_species(
     *,
     api_key: str,
     catalog_species: SpeciesFile,
+    barchart: str | None = None,
+    include: Sequence[str] = (),
+    name_locale: str | None = None,
     cache_dir: Path,
     limit: int | None = None,
     keep: Callable[[SpeciesEntry], bool] | None = None,
@@ -145,16 +155,22 @@ def build_ebird_species(
     them when installed and otherwise build photos only, saying so in ``notes``.
     ``progress(done, total)`` counts species built live. Errors from eBird are
     `SourceError`s; the caller reports them.
+
+    ``barchart`` is the text of an ebird.org/barchart export: the species and their order come from
+    it (most frequent first) instead of the eBird API, and no key is needed. ``include`` names
+    species (scientific names) to add past the ``limit`` cut, at their place in the list.
+    ``name_locale`` (an eBird locale such as ``ru``) fills ``names`` with every kept species'
+    eBird name in that language, catalog species too.
     """
     code = code.strip().upper()
     if not is_region_code(code):
         raise InvalidRegionCode(f"{code!r} is not an eBird region code (for example US, US-MA or US-MA-017)")
     client = new_client(cache_dir / "http")
-    source = EbirdSpeciesSource(client, api_key)
+    source = BarchartSpeciesSource(client, barchart) if barchart is not None else EbirdSpeciesSource(client, api_key)
     records = source.species_for(code)
 
     table = load_species()
-    identified, skipped = _identify(records, table)
+    identified, skipped, record_of = _identify(records, table)
     result = AdhocSpecies(skipped=skipped)
     in_catalog = [sid in catalog_species for sid, _ in identified]
     log.info(
@@ -176,10 +192,8 @@ def build_ebird_species(
     built_live = 0
     qualified = 0
     position = 0
-    while position < len(identified) and (limit is None or qualified < limit):
-        width = BATCH if limit is None else max(1, min(BATCH, limit - qualified))
-        window = identified[position : position + width]
-        position += len(window)
+    def build_window(window: list[tuple[str, SpeciesRow]]) -> None:
+        nonlocal build_table, registry, analyzer, verify_audio, built_live
         live = [(sid, row) for sid, row in window if sid not in catalog_species]
         result.from_catalog += len(window) - len(live)
         if live:
@@ -216,8 +230,34 @@ def build_ebird_species(
             built_live += len(live)
             if progress is not None:
                 progress(min(built_live, live_total), live_total)
+
+    while position < len(identified) and (limit is None or qualified < limit):
+        width = BATCH if limit is None else max(1, min(BATCH, limit - qualified))
+        window = identified[position : position + width]
+        position += len(window)
+        build_window(window)
         qualified += sum(1 for sid, _ in window if qualifies(sid))
-    result.species_ids = [sid for sid, _ in identified[:position]]
+    taken = {sid for sid, _ in identified[:position]}
+
+    by_sci = {" ".join(row.sci_name.lower().split()): sid for sid, row in identified}
+    by_sci.update({" ".join(rec.sci_name.lower().split()): sid for sid, rec in record_of.items()})
+    extra: list[tuple[str, SpeciesRow]] = []
+    for name in include:
+        sid = by_sci.get(" ".join(name.lower().split()))
+        if sid is None:
+            result.notes.append(f"--include {name!r}: not a species in the list for {code}; left out.")
+        elif sid not in taken and sid not in {s for s, _ in extra}:
+            extra.append(next(pair for pair in identified if pair[0] == sid))
+    if extra:
+        build_window(extra)
+        result.included = [sid for sid, _ in extra]
+        taken.update(result.included)
+    result.species_ids = [sid for sid, _ in identified if sid in taken]
+
+    if name_locale:
+        codes = {sid: record_of[sid].source_key for sid in result.species_ids}
+        names = localized_names(client, sorted(set(codes.values())), name_locale)
+        result.names = {sid: names[c] for sid, c in codes.items() if c in names}
     return result
 
 

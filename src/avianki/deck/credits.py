@@ -55,17 +55,20 @@ def _dataset_credit(c: DatasetCredit) -> str:
     return f"<p>{line}</p>"
 
 
-def deck_description(manifest: Manifest, *, ebird: bool) -> str:
+def deck_description(manifest: Manifest, *, ebird: bool, build_info: str | None = None) -> str:
     """The HTML shown on the deck overview in every Anki client (ADR 0012).
 
     In order: three lines of study guidance, each dataset credit from the manifest (the
     eBird Observation Dataset, and the IOC World Bird List when the manifest lists it), the
     compilation and licence notice, and for ``--ebird`` builds the not-for-redistribution
-    line.
+    line. ``build_info`` (plain text: how the deck was built) closes it, so a deck says how
+    to build it again.
     """
     parts = ["<p>" + "<br>".join(STUDY_GUIDANCE) + "</p>"]
     parts.extend(_dataset_credit(c) for c in manifest.dataset_credits)
     parts.append(f"<p>{LICENCE_NOTICE}</p>")
     if ebird:
         parts.append(f"<p>{EBIRD_NOTICE}</p>")
+    if build_info:
+        parts.append("<p><small>" + html.escape(build_info).replace("\n", "<br>") + "</small></p>")
     return "\n".join(parts)

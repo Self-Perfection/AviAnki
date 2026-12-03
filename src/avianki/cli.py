@@ -18,8 +18,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
+import datetime
+import hashlib
 import logging
 import os
+import shlex
+import subprocess
 import sys
 import traceback
 from collections.abc import Sequence
@@ -62,6 +67,7 @@ from avianki.deck.themes import DEFAULT_THEME, THEME_NAMES, THEMES, ThemeError, 
 log = logging.getLogger("bird_deck")
 
 EBIRD_KEY_VAR = "EBIRD_API_KEY"
+DEFAULT_AUDIO_GAP = 5
 EBIRD_KEY_URL = "https://ebird.org/api/keygen"
 DEFAULT_CARDS = "photo,audio"
 # The catalog keeps each region's top 400 species and "everything" is all of them (ADR 0015).
@@ -197,6 +203,36 @@ def _version() -> str:
         return "unknown"
 
 
+def _git_commit() -> str | None:
+    """The commit of a source checkout avianki runs from (``uv run`` in a clone), else None."""
+    here = Path(__file__).resolve().parent
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(here), "describe", "--always", "--dirty", "--tags"],
+            capture_output=True, text=True, timeout=5, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def _build_info(args: argparse.Namespace) -> str:
+    """How this deck was built, for its description: version, date, the command line and inputs."""
+    commit = _git_commit()
+    lines = [
+        f"Built {datetime.date.today().isoformat()} with avianki {_version()}"
+        + (f" (git {commit})" if commit else ""),
+        "avianki " + shlex.join(args.argv),
+    ]
+    if getattr(args, "barchart", None) is not None:
+        try:
+            digest = hashlib.sha256(args.barchart.read_bytes()).hexdigest()[:16]
+            lines.append(f"--barchart {args.barchart.name}: sha256 {digest}…")
+        except OSError:
+            pass
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="avianki",
@@ -304,6 +340,45 @@ def build_parser() -> argparse.ArgumentParser:
         type=_path,
         metavar="DIR",
         help="where downloaded catalog files are kept (default: your per-user cache directory)",
+    )
+    mine = parser.add_argument_group("study order, names and sources")
+    mine.add_argument(
+        "--audio-gap",
+        type=int,
+        default=DEFAULT_AUDIO_GAP,
+        metavar="K",
+        help="put each bird's audio card K species after its photo card in the new-card queue, so "
+        f"its call doesn't come straight after its picture (default: {DEFAULT_AUDIO_GAP}; 0 = right after)",
+    )
+    mine.add_argument(
+        "--barchart",
+        type=_path,
+        metavar="FILE",
+        help="with --ebird: take the species and their order (most frequent first) from an "
+        "ebird.org/barchart export (\"Download Histogram Data\") instead of the eBird API; "
+        f"no {EBIRD_KEY_VAR} needed",
+    )
+    mine.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="SCI_NAME",
+        help="with --ebird: also put this species (scientific name, e.g. 'Strix aluco') in the deck "
+        "even past the Standard cut, at its place by frequency; repeat for more",
+    )
+    mine.add_argument(
+        "--first",
+        action="append",
+        default=[],
+        metavar="SCI_NAME",
+        help="with --ebird: start the deck with this species (scientific name), whatever its "
+        "frequency; implies --include. Repeat to put several first, in that order",
+    )
+    mine.add_argument(
+        "--name-locale",
+        metavar="LOCALE",
+        help="with --ebird: write bird names in this eBird language (ru, pt_PT, de, ...) instead of "
+        "English; catalog species too",
     )
     advanced = parser.add_argument_group("advanced")
     advanced.add_argument(
@@ -435,6 +510,7 @@ class _Deck:
     out: Path
     subdeck: str | None
     extra_media: dict[str, Path] = field(default_factory=dict)  # files built live by --ebird
+    build_info: str | None = None  # how the deck was built, for its description
 
 
 def _finish(deck: _Deck, client: CatalogClient, args: argparse.Namespace) -> int:
@@ -458,6 +534,7 @@ def _finish(deck: _Deck, client: CatalogClient, args: argparse.Namespace) -> int
         ebird=args.ebird is not None,
         theme=args.theme_file if args.theme_file is not None else args.theme,
         name_on_photo=args.name_on_photo,
+        build_info=deck.build_info,
     )
     if args.quiet:
         return EXIT_OK
@@ -520,7 +597,7 @@ def _catalog_deck(args: argparse.Namespace, client: CatalogClient) -> int:
     region = client.region(ref)
     species = client.species()
     ids = select_species(region, species, args.cards, tier=args.tier, month=args.month)
-    notes = plan_notes(ids, species, args.cards)
+    notes = plan_notes(ids, species, args.cards, audio_gap=args.audio_gap)
     if not notes:
         _error(
             f"nothing to write: no species in {ref.name} has media for the chosen cards"
@@ -530,7 +607,24 @@ def _catalog_deck(args: argparse.Namespace, client: CatalogClient) -> int:
         return EXIT_FAILED
     out = args.output or Path(f"AviAnki-{ref.slug}.apkg")
     subdeck = ref.name if args.subdeck else None
-    return _finish(_Deck(notes, species, manifest, out, subdeck), client, args)
+    return _finish(_Deck(notes, species, manifest, out, subdeck, build_info=_build_info(args)), client, args)
+
+
+def _first(ids: list[str], species: SpeciesFile, first: Sequence[str]) -> list[str]:
+    """``ids`` with the species named in ``first`` (scientific names) moved to the front, in order.
+
+    A species is found by its scientific name or by the id that name slugs to (a catalog species
+    may carry the IOC name rather than eBird's). Names not in ``ids`` are left out quietly: the
+    adhoc build has already said why.
+    """
+    front: list[str] = []
+    for name in first:
+        wanted = " ".join(name.lower().split())
+        for sid in ids:
+            if sid not in front and (sid == wanted.replace(" ", "-") or " ".join(species[sid].sci.lower().split()) == wanted):
+                front.append(sid)
+                break
+    return front + [sid for sid in ids if sid not in front]
 
 
 def _ebird_deck(args: argparse.Namespace, client: CatalogClient) -> int:
@@ -540,7 +634,14 @@ def _ebird_deck(args: argparse.Namespace, client: CatalogClient) -> int:
 
     code = args.ebird.strip().upper()
     api_key = os.environ.get(EBIRD_KEY_VAR, "").strip()
-    if not api_key:
+    barchart = None
+    if args.barchart is not None:
+        try:
+            barchart = args.barchart.read_text(encoding="utf-8")
+        except OSError as exc:
+            _error(f"can't read --barchart {args.barchart}: {exc.strerror or exc}")
+            return EXIT_USAGE
+    elif not api_key:
         _error(
             f"--ebird needs an eBird API key in the {EBIRD_KEY_VAR} environment variable "
             f"(or a .env file). Get one free at {EBIRD_KEY_URL}."
@@ -559,6 +660,9 @@ def _ebird_deck(args: argparse.Namespace, client: CatalogClient) -> int:
             limit=STANDARD_LIMIT if args.tier == TIER_STANDARD else None,
             keep=lambda entry: has_notes(entry, args.cards),
             progress=bar,
+            barchart=barchart,
+            include=[*args.first, *args.include],
+            name_locale=args.name_locale,
         )
     except (InvalidRegionCode, AdhocUnavailable) as exc:
         _error(str(exc))
@@ -579,15 +683,25 @@ def _ebird_deck(args: argparse.Namespace, client: CatalogClient) -> int:
         )
 
     merged = SpeciesFile({**species.entries, **adhoc.entries})
+    if adhoc.names:  # --name-locale: the eBird name in that language, catalog species too
+        merged = SpeciesFile(
+            {
+                sid: dataclasses.replace(entry, name=adhoc.names.get(sid, entry.name))
+                for sid, entry in merged.entries.items()
+            }
+        )
     region = RegionFile(code.lower(), [(sid, (0,) * 12) for sid in adhoc.species_ids])
-    ids = select_species(region, merged, args.cards, tier=args.tier, month=None)
-    notes = plan_notes(ids, merged, args.cards)
+    # build_ebird_species already stopped at the Standard cut (same media test as select_species),
+    # so only --include species lie past it: keep them all.
+    tier = TIER_EVERYTHING if adhoc.included else args.tier
+    ids = _first(select_species(region, merged, args.cards, tier=tier, month=None), merged, args.first)
+    notes = plan_notes(ids, merged, args.cards, audio_gap=args.audio_gap)
     if not notes:
         _error(f"nothing to write: none of the species eBird lists for {code} has media for the chosen cards.")
         return EXIT_FAILED
     out = args.output or Path(f"AviAnki-{code}.apkg")
     subdeck = _region_name_for_code(code) if args.subdeck else None
-    deck = _Deck(notes, merged, manifest, out, subdeck, extra_media=adhoc.media)
+    deck = _Deck(notes, merged, manifest, out, subdeck, extra_media=adhoc.media, build_info=_build_info(args))
     status = _finish(deck, client, args)
     print(EBIRD_NOTICE)  # always shown, even with -q: it is a licence condition
     return status
@@ -618,10 +732,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     load_dotenv(find_dotenv(usecwd=True))  # lets a .env file supply EBIRD_API_KEY
     parser = build_parser()
     args = parser.parse_args(argv)
+    args.argv = list(sys.argv[1:] if argv is None else argv)
     if args.ebird is None and not args.region:
         parser.error("a REGION is required (a catalog slug such as us-ma), or use --ebird CODE")
     if args.ebird is not None and args.region:
         parser.error("give either REGION or --ebird CODE, not both")
+    for flag, value in (
+        ("--barchart", args.barchart),
+        ("--include", args.include),
+        ("--first", args.first),
+        ("--name-locale", args.name_locale),
+    ):
+        if value and args.ebird is None:
+            parser.error(f"{flag} works only with --ebird CODE")
+    if args.audio_gap < 0:
+        parser.error("--audio-gap must be 0 or more")
     if args.ebird is not None and args.month is not None:
         parser.error("--month needs the catalog's monthly data and cannot be used with --ebird")
     if args.output is not None:

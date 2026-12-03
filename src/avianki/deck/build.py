@@ -155,7 +155,12 @@ class PlannedNote:
 
 
 def plan_notes(
-    species_ids: Collection[str], species: SpeciesFile, cards: Collection[str], *, first_position: int = 1
+    species_ids: Collection[str],
+    species: SpeciesFile,
+    cards: Collection[str],
+    *,
+    first_position: int = 1,
+    audio_gap: int = 0,
 ) -> list[PlannedNote]:
     """One note per selected card type whose media exists, in rank then card-type order.
 
@@ -168,7 +173,8 @@ def plan_notes(
 
     Each note's ``position`` is its species' place in ``species_ids``, counting from
     ``first_position`` (a later part of a split build starts past the earlier parts). Every
-    card type of one species shares the position (ADR 0033).
+    card type of one species shares the position (ADR 0033), except that an ``audio`` card is
+    moved ``audio_gap`` places later, so a bird's call doesn't come straight after its photo.
     """
     wanted = _wanted_card_types(cards)  # fixed order, whatever ``cards`` is
 
@@ -189,7 +195,11 @@ def plan_notes(
                 # carries both of the species' assets whichever one its front asks about.
                 notes.append(
                     PlannedNote(
-                        species_id, card_type, photo=media[0], audio=media[1], position=first_position + index
+                        species_id,
+                        card_type,
+                        photo=media[0],
+                        audio=media[1],
+                        position=first_position + index + (audio_gap if card_type == "audio" else 0),
                     )
                 )
     return notes
@@ -252,6 +262,7 @@ def write_deck(
     timestamp: float | None = None,
     theme: str | Tokens = "default",
     name_on_photo: bool = False,
+    build_info: str | None = None,
 ) -> DeckSummary:
     """Write ``notes`` (in the order given) as a .apkg at ``out``.
 
@@ -268,7 +279,7 @@ def write_deck(
     so real builds leave it unset; tests fix it to compare two packages exactly.
     """
     name = full_deck_name(deck_name, subdeck)
-    deck = genanki.Deck(deck_id(name), name, description=deck_description(manifest, ebird=ebird))
+    deck = genanki.Deck(deck_id(name), name, description=deck_description(manifest, ebird=ebird, build_info=build_info))
 
     models = models_for(theme, name_on_photo)
     by_type = dict.fromkeys(CARD_TYPES, 0)

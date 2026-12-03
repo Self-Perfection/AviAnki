@@ -236,3 +236,11 @@ def test_new_cards_carry_the_species_position_as_due(tmp_path: Path) -> None:
         ("turdus-migratorius", 0, 0, 2),
         ("turdus-migratorius", 0, 0, 2),
     ]
+
+
+def test_build_info_closes_the_description_escaped(tmp_path: Path) -> None:
+    build(tmp_path, build_info="Built 2026-12-03\navianki --ebird PT-13 --include 'A <b>'")
+    conn, _, _ = read_apkg(tmp_path / "deck.apkg")
+    decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
+    desc = next(d["desc"] for d in decks.values() if d["name"] == "AviAnki")
+    assert desc.endswith("<p><small>Built 2026-12-03<br>avianki --ebird PT-13 --include &#x27;A &lt;b&gt;&#x27;</small></p>")

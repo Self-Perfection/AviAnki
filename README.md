@@ -152,6 +152,11 @@ That writes `AviAnki-us-ma.apkg` to the current directory; open it in Anki by do
 | `--theme-file FILE`        |       | A custom theme in TOML, such as the website's **Copy theme** button gives; cannot be combined with `--theme` |
 | `--name-on-photo`          |       | On the answer, put the name over the bottom of the photo instead of below it; works with every theme |
 | `--ebird CODE`             |       | Build from any eBird region code instead of the catalog; see [Any eBird region](#any-ebird-region)   |
+| `--audio-gap K`            |       | Put each bird's audio card K birds after its photo card in the new-card queue (default: 5; 0 = right after) |
+| `--barchart FILE`          |       | With `--ebird`: take the species and their order (most frequent first) from an ebird.org/barchart export instead of the eBird API; no key needed |
+| `--include SCI_NAME`       |       | With `--ebird`: also add this species past the Standard cut, at its place by frequency; repeatable |
+| `--first SCI_NAME`         |       | With `--ebird`: start the deck with this species, whatever its frequency (implies `--include`); repeatable, in order |
+| `--name-locale LOCALE`     |       | With `--ebird`: bird names in this eBird language (`ru`, `pt_PT`, `de`…) instead of English, catalog species too |
 | `--output FILE`            | `-o`  | Where to write the deck (default: `AviAnki-<region>.apkg`, or `AviAnki-<CODE>.apkg` with `--ebird`); `~` works and a missing folder is created |
 | `--catalog-url URL_OR_DIR` |       | Where to read the catalog: a URL or a local directory (default: the published catalog)               |
 | `--cache-dir DIR`          |       | Where downloaded catalog files are kept (default: your per-user cache directory); `~` works          |

@@ -5,6 +5,7 @@ A shape they don't recognise is a `SourceError`, never an empty list (ADR 0007).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,3 +53,45 @@ def taxonomy_rows(payload: Any) -> dict[str, TaxonRow]:
 
 def is_species(row: TaxonRow) -> bool:
     return row.category is None or row.category == SPECIES_CATEGORY
+
+
+# --- the ebird.org/barchart export (a tab-separated text file) -------------------------
+
+_SCI = re.compile(r'<em class="sci">(.*?)</em>')
+
+
+@dataclass(frozen=True)
+class BarchartRow:
+    sci_name: str
+    frequency: float  # share of all checklists in the export that report it, 0..1
+
+
+def barchart(text: str) -> list[BarchartRow]:
+    """Rows of an ebird.org/barchart "Download Histogram Data" export, in file order.
+
+    The file has a ``Sample Size:`` row of checklist counts per week (48 columns: four per
+    month) and one row per taxon, ``<name> (<em class="sci">Sci name</em>)`` followed by the
+    weekly frequencies. A taxon's frequency is the checklist-weighted mean of its weeks. Names
+    may be in any eBird locale; only the scientific name is read.
+    """
+    sizes: list[float] | None = None
+    rows: list[BarchartRow] = []
+    for line in text.splitlines():
+        cols = line.rstrip("\t").split("\t")
+        if cols[0].startswith("Sample Size"):
+            sizes = [float(x) for x in cols[1:]]
+            continue
+        match = _SCI.search(cols[0])
+        if match is None:
+            continue
+        if sizes is None:
+            raise SourceError("eBird barchart export: a taxon row comes before the Sample Size row")
+        values = [float(x) for x in cols[1:]]
+        if len(values) != len(sizes):
+            raise SourceError(f"eBird barchart export: {match.group(1)!r} has {len(values)} weeks, expected {len(sizes)}")
+        total = sum(sizes)
+        frequency = sum(v * s for v, s in zip(values, sizes, strict=True)) / total if total else 0.0
+        rows.append(BarchartRow(match.group(1).strip(), frequency))
+    if sizes is None:
+        raise SourceError("not an eBird barchart export: no Sample Size row")
+    return rows
